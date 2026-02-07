@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MealOS Ultra Domestic Command Centre</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root {
+  --bg:#0b1020; --fg:#e5e7eb; --card:#111827; --accent:#22d3ee; --btn:#2563eb; --warn:#f97316;
+}
+[data-theme="light"] {
+  --bg:#f8fafc; --fg:#020617; --card:#ffffff; --accent:#0284c7; --btn:#2563eb; --warn:#ea580c;
+}
+body {font-family: system-ui, sans-serif; max-width:1200px; margin:auto; padding:16px; background:var(--bg); color:var(--fg);} 
+h1,h2 {color:var(--accent);} 
+.card {background:var(--card); padding:14px; border-radius:18px; margin-bottom:12px; box-shadow:0 8px 24px rgba(0,0,0,.25);} 
+.meal {cursor:grab;}
+input, textarea, select {width:100%; background:#02061733; color:var(--fg); border:1px solid #334155; padding:6px; border-radius:8px;}
+button {background:var(--btn); border:none; padding:8px 12px; border-radius:12px; color:white; cursor:pointer; margin:4px 0;}
+button.warn {background:var(--warn);} 
+button:hover {opacity:.85;}
+li {margin:4px 0;}
+.small {opacity:.7; font-size:.85em;}
+.flex {display:flex; gap:10px; flex-wrap:wrap; align-items:center;}
+progress {width:100%; height:20px;}
+.grid {display:grid; grid-template-columns: repeat(auto-fit,minmax(280px,1fr)); gap:12px;}
+</style>
+</head>
+<body>
+<h1>🧠 MealOS Ultra – Domestic Command Centre</h1>
+
+<div class="flex">
+  <button onclick="toggleTheme()">Toggle Light/Dark</button>
+  <button onclick="exportJSON()">Export JSON</button>
+  <input type="file" id="importFile" onchange="importJSON(event)">
+  <label>Portions: <input type="range" min="1" max="6" value="2" id="portionSlider" oninput="setPortions(this.value)"> <span id="portionLabel">2</span></label>
+</div>
+
+<section class="card">
+<h2>⚡ Load Happy Pear Inspired Week</h2>
+<button onclick="loadPreset()">Load This Week</button>
+</section>
+
+<section class="card">
+<h2>🍽 Weekly Meals (drag to reorder)</h2>
+<div id="meals" class="grid"></div>
+</section>
+
+<section class="card">
+<h2>📊 Nutrition Dashboard</h2>
+<div id="macroText"></div>
+<progress id="calorieBar" value="0" max="1"></progress>
+</section>
+
+<section class="card">
+<h2>🛒 Lidl Shopping List (Auto-grouped)</h2>
+<button onclick="resetChecks()">Reset Ticks</button>
+<div id="shopping"></div>
+</section>
+
+<script>
+// ================= GLOBAL STATE =================
+let portions = 2;
+let meals = [];
+
+// ================= PRESET WEEK =================
+const presetMeals = [
+ {day:"Monday – Harissa Couscous & Halloumi", calories:650, protein:32, fibre:14, ingredients:{"aubergine":1,"courgette":1,"peppers":2,"halloumi":200,"chickpeas":400,"harissa":2,"giant couscous":150,"yogurt":150,"lemon":1,"garlic":2,"olive oil":30}, method:["Roast veg","Fry halloumi","Cook couscous","Mix yogurt","Assemble"]},
+ {day:"Tuesday – Smoky Bean & Sweet Potato Traybake", calories:550, protein:24, fibre:18, ingredients:{"sweet potato":2,"red onion":1,"mixed beans":400,"smoked paprika":2,"tahini":2,"lemon":1,"olive oil":30}, method:["Roast potatoes","Add beans","Tahini drizzle"]},
+ {day:"Wednesday – Thai Lentil Coconut Soup", calories:500, protein:26, fibre:12, ingredients:{"red lentils":200,"green curry paste":2,"coconut milk":400,"spinach":150,"lime":1,"garlic":2,"ginger":10}, method:["Fry paste","Simmer lentils","Add greens"]},
+ {day:"Thursday – Salmon, Greens & Herby Potatoes", calories:700, protein:45, fibre:10, ingredients:{"salmon":300,"new potatoes":400,"broccoli":200,"yogurt":100,"dill":1,"lemon":1}, method:["Boil potatoes","Roast salmon","Make herb yogurt"]},
+ {day:"Friday – Barley Mushroom Goat’s Cheese Bake", calories:600, protein:30, fibre:16, ingredients:{"pearl barley":150,"mushrooms":450,"goats cheese":120,"spinach":150,"onion":1,"garlic":2,"thyme":1,"olive oil":30,"lemon":1}, method:["Cook barley","Fry mushrooms","Combine","Bake"]}
+];
+
+function loadPreset(){
+  meals = JSON.parse(JSON.stringify(presetMeals));
+  save(); renderMeals();
+}
+
+// ================= STORAGE =================
+function save(){localStorage.setItem("meals", JSON.stringify(meals)); localStorage.setItem("portions", portions);} 
+function load(){
+  meals = JSON.parse(localStorage.getItem("meals")||"null") || JSON.parse(JSON.stringify(presetMeals));
+  portions = parseInt(localStorage.getItem("portions")||"2");
+}
+
+// ================= RENDER MEALS =================
+const mealDiv=document.getElementById("meals");
+
+function renderMeals(){
+  mealDiv.innerHTML="";
+  meals.forEach((m,i)=>{
+    const d=document.createElement("div");
+    d.className="card meal"; d.draggable=true; d.dataset.index=i;
+    let ingList = Object.entries(m.ingredients).map(([k,v])=>`<li>${k}: ${v*portions/2}</li>`).join("");
+    d.innerHTML=`<h3>${m.day}</h3>
+    <div class='small'>Calories: ${m.calories} | Protein: ${m.protein}g | Fibre: ${m.fibre}g</div>
+    <details><summary>Ingredients</summary><ul>${ingList}</ul></details>
+    <details><summary>Method</summary><ol>${m.method.map(x=>`<li>${x}</li>`).join("")}</ol></details>
+    <button class='warn' onclick='deleteMeal(${i})'>Delete</button>`;
+    mealDiv.appendChild(d);
+  });
+  enableDrag(); buildShoppingList(); calcMacros(); save();
+}
+
+function deleteMeal(i){meals.splice(i,1);renderMeals();}
+
+// ================= DRAG DROP =================
+let dragIndex=null;
+function enableDrag(){
+  document.querySelectorAll(".meal").forEach(item=>{
+    item.addEventListener("dragstart",e=>dragIndex=e.target.dataset.index);
+    item.addEventListener("dragover",e=>e.preventDefault());
+    item.addEventListener("drop",e=>{
+      const dropIndex=e.target.closest(".meal").dataset.index;
+      [meals[dragIndex],meals[dropIndex]]=[meals[dropIndex],meals[dragIndex]];
+      renderMeals();
+    });
+  });
+}
+
+// ================= SHOPPING LIST =================
+const aisleMapDefault = {
+  "aubergine":"Produce","courgette":"Produce","peppers":"Produce","sweet potato":"Produce","red onion":"Produce","broccoli":"Produce","spinach":"Produce","lemon":"Produce","lime":"Produce","ginger":"Produce","dill":"Produce","thyme":"Produce",
+  "chickpeas":"Cans","mixed beans":"Cans","red lentils":"Dry Goods","coconut milk":"Cans","giant couscous":"Dry Goods","pearl barley":"Dry Goods",
+  "halloumi":"Dairy","yogurt":"Dairy","goats cheese":"Dairy","salmon":"Fish",
+  "harissa":"World Foods","green curry paste":"World Foods","tahini":"World Foods","smoked paprika":"Spices","olive oil":"Oils","garlic":"Produce"
+};
+
+function buildShoppingList(){
+  const aisle={};
+  meals.forEach(m=>{
+    Object.entries(m.ingredients).forEach(([k,v])=>{
+      const a=aisleMapDefault[k]||"Other";
+      aisle[a]=aisle[a]||{};
+      aisle[a][k]=(aisle[a][k]||0)+v*portions/2;
+    });
+  });
+  const container=document.getElementById("shopping"); container.innerHTML="";
+  Object.keys(aisle).forEach(a=>{
+    const ul=document.createElement("ul"); ul.innerHTML=`<h3>${a}</h3>`;
+    Object.entries(aisle[a]).forEach(([k,v])=>{
+      const key="shop_"+k; const checked=localStorage.getItem(key)==="true";
+      const li=document.createElement("li");
+      li.innerHTML=`<input type='checkbox' ${checked?"checked":""} onchange=\"localStorage.setItem('${key}',this.checked)\"> ${k} (${Math.round(v*10)/10})`;
+      ul.appendChild(li);
+    });
+    container.appendChild(ul);
+  });
+}
+
+function resetChecks(){Object.keys(localStorage).forEach(k=>{if(k.startsWith("shop_")) localStorage.removeItem(k);}); buildShoppingList();}
+
+// ================= MACROS =================
+function calcMacros(){
+  const total = meals.reduce((a,m)=>a+m.calories,0);
+  const protein = meals.reduce((a,m)=>a+m.protein,0);
+  const fibre = meals.reduce((a,m)=>a+m.fibre,0);
+  document.getElementById("calorieBar").max=Math.max(total,3000);
+  document.getElementById("calorieBar").value=total;
+  document.getElementById("macroText").innerHTML=`Weekly calories: <b>${total}</b><br>Protein: <b>${protein}g</b> | Fibre: <b>${fibre}g</b>`;
+}
+
+// ================= PORTIONS =================
+function setPortions(p){portions=p; document.getElementById("portionLabel").innerText=p; renderMeals();}
+
+// ================= THEME =================
+function toggleTheme(){
+  const t=document.documentElement.getAttribute("data-theme");
+  document.documentElement.setAttribute("data-theme", t==="light"?"dark":"light");
+  localStorage.setItem("theme", document.documentElement.getAttribute("data-theme"));
+}
+
+// ================= EXPORT / IMPORT =================
+function exportJSON(){
+  const blob=new Blob([JSON.stringify(meals,null,2)],{type:"application/json"});
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="meals.json"; a.click();
+}
+function importJSON(e){
+  const file=e.target.files[0]; const reader=new FileReader();
+  reader.onload=()=>{meals=JSON.parse(reader.result); renderMeals();}; reader.readAsText(file);
+}
+
+// ================= OFFLINE CACHE =================
+if('serviceWorker' in navigator){
+  const swCode=`self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open('mealos').then(c=>c.addAll(['./'])))});self.addEventListener('fetch',e=>{e.respondWith(caches.match(e.request).then(r=>r||fetch(e.request)));});`;
+  const blob=new Blob([swCode],{type:'text/javascript'});
+  navigator.serviceWorker.register(URL.createObjectURL(blob));
+}
+
+// INIT
+load();
+if(localStorage.getItem("theme")) document.documentElement.setAttribute("data-theme", localStorage.getItem("theme"));
+renderMeals();
+</script>
+</body>
+</html>
